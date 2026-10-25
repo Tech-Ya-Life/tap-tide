@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:audioplayers/audioplayers.dart';
+import 'package:clock/clock.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -40,7 +41,8 @@ class TapTideHomePage extends StatefulWidget {
   State<TapTideHomePage> createState() => _TapTideHomePageState();
 }
 
-class _TapTideHomePageState extends State<TapTideHomePage> {
+class _TapTideHomePageState extends State<TapTideHomePage>
+    with WidgetsBindingObserver {
   static const int boardSize = 9;
   static const int roundTimeSeconds = 20;
 
@@ -82,6 +84,8 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
   int? countdownValue;
 
   Timer? _timer;
+  DateTime? _tickStartedAt;
+  Duration _nextTickDelay = const Duration(seconds: 1);
   Timer? _feedbackTimer;
   bool _audioReady = false;
 
@@ -96,6 +100,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     numbers = List.generate(boardSize, (index) => index + 1)..shuffle(_random);
     _loadPreferences();
     _initAudio();
@@ -103,6 +108,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _timer?.cancel();
     _feedbackTimer?.cancel();
     unawaited(_stopAllAudio());
@@ -321,6 +327,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
 
     try {
       _timer?.cancel();
+      _nextTickDelay = const Duration(seconds: 1);
       await _stopAllAudio();
 
       myRound = ++_roundToken;
@@ -389,23 +396,24 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
   void _startTimer(int myRound) {
     _timer?.cancel();
 
-    _timer = Timer.periodic(const Duration(seconds: 1), (timer) async {
-      if (!mounted || myRound != _roundToken) {
-        timer.cancel();
+    _tickStartedAt = clock.now();
+    _timer = Timer(_nextTickDelay, () {
+      if (!mounted ||
+          myRound != _roundToken ||
+          gameOver ||
+          !gameStarted ||
+          isCountingDown ||
+          isPaused) {
         return;
       }
 
-      if (gameOver || !gameStarted || isCountingDown || isPaused) {
-        return;
-      }
-
+      _nextTickDelay = const Duration(seconds: 1);
       if (timeLeft <= 1) {
-        timer.cancel();
-        await _endGame('Wave crashed! Time’s up.');
+        setState(() => timeLeft = 0);
+        unawaited(_endGame('Wave crashed! Time’s up.'));
       } else {
-        setState(() {
-          timeLeft--;
-        });
+        setState(() => timeLeft--);
+        _startTimer(myRound);
       }
     });
   }
@@ -740,8 +748,23 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
     }
   }
 
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed && gameStarted && !isPaused) {
+      _togglePause();
+    }
+  }
+
   void _togglePause() {
     if (!gameStarted || gameOver || isCountingDown) return;
+
+    if (!isPaused) {
+      _timer?.cancel();
+      // Preserve the unfinished tick across repeated pauses.
+      final elapsed = clock.now().difference(_tickStartedAt!);
+      final remaining = _nextTickDelay - elapsed;
+      _nextTickDelay = remaining.isNegative ? Duration.zero : remaining;
+    }
 
     setState(() {
       isPaused = !isPaused;
@@ -751,6 +774,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
     });
 
     if (!isPaused) {
+      _startTimer(_roundToken);
       _showFeedback(
         const FeedbackBubble(
           title: 'Resume!',
@@ -764,6 +788,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
   }
 
   void _openSettings() {
+    if (gameStarted && !isPaused) _togglePause();
     showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -882,13 +907,15 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
         foregroundColor: Colors.white,
         actions: [
           IconButton(
-            onPressed: _togglePause,
+            tooltip: isPaused ? 'Resume game' : 'Pause game',
+            onPressed: gameStarted && !gameOver ? _togglePause : null,
             icon: Icon(
               isPaused ? Icons.play_arrow_rounded : Icons.pause_rounded,
             ),
           ),
           IconButton(
-            onPressed: _openSettings,
+            tooltip: 'Settings',
+            onPressed: isCountingDown ? null : _openSettings,
             icon: const Icon(Icons.settings_rounded),
           ),
         ],
@@ -1068,7 +1095,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
                                 ),
                                 SizedBox(height: 6),
                                 Text(
-                                  'Tap pause again to continue',
+                                  'Tap Resume Game to continue',
                                   style: TextStyle(
                                     fontSize: 14,
                                     fontWeight: FontWeight.w600,
@@ -1090,7 +1117,11 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
                   onPressed: disableStartButton
                       ? null
                       : () {
-                          _beginCountdownAndStart();
+                          if (isPaused) {
+                            _togglePause();
+                          } else {
+                            _beginCountdownAndStart();
+                          }
                         },
                   style: ElevatedButton.styleFrom(
                     backgroundColor: const Color(0xFFFFD60A),
@@ -1103,7 +1134,7 @@ class _TapTideHomePageState extends State<TapTideHomePage> {
                   ),
                   child: Text(
                     isPaused
-                        ? 'Game Paused'
+                        ? 'Resume Game'
                         : gameStarted
                         ? 'Restart Game'
                         : disableStartButton
