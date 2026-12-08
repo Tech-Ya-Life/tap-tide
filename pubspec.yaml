@@ -34,11 +34,12 @@ dependencies:
   # The following adds the Cupertino Icons font to your application.
   # Use with the CupertinoIcons class for iOS style icons.
   clock: ^1.1.2
-  cupertino_icons: ^1.0.8
-  flame: ^1.36.0
-  google_fonts: ^8.0.2
-  shared_preferences: ^2.5.4
-  audioplayers: ^6.6.0
+  cupertino_icons: ^1.0.9
+  # Hold the engine until its breaking changes are reviewed separately.
+  flame: 1.36.0
+  google_fonts: ^8.2.1
+  shared_preferences: ^2.5.6
+  audioplayers: ^6.7.1
 
 dev_dependencies:
   flutter_test:
