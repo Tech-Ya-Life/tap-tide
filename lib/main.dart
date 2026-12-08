@@ -83,6 +83,9 @@ class _TapTideHomePageState extends State<TapTideHomePage>
   FeedbackBubble? feedbackBubble;
   int? countdownValue;
 
+  bool _appIsActive = true;
+  Timer? _countdownTimer;
+  Completer<bool>? _countdownWait;
   Timer? _timer;
   DateTime? _tickStartedAt;
   Duration _nextTickDelay = const Duration(seconds: 1);
@@ -101,6 +104,8 @@ class _TapTideHomePageState extends State<TapTideHomePage>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _appIsActive = lifecycle == null || lifecycle == AppLifecycleState.resumed;
     numbers = List.generate(boardSize, (index) => index + 1)..shuffle(_random);
     _loadPreferences();
     _initAudio();
@@ -109,6 +114,7 @@ class _TapTideHomePageState extends State<TapTideHomePage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _cancelCountdownWait();
     _timer?.cancel();
     _feedbackTimer?.cancel();
     unawaited(_stopAllAudio());
@@ -318,21 +324,19 @@ class _TapTideHomePageState extends State<TapTideHomePage>
   }
 
   Future<void> _beginCountdownAndStart({bool bypassCooldown = false}) async {
-    if (_isStartingGame) return;
+    if (_isStartingGame || !_appIsActive) return;
     if (!bypassCooldown && !_canRestartNow()) return;
 
     _isStartingGame = true;
     _isProcessingTap = false;
-    int? myRound;
+    final int myRound = ++_roundToken;
 
     try {
       _timer?.cancel();
       _nextTickDelay = const Duration(seconds: 1);
       await _stopAllAudio();
 
-      myRound = ++_roundToken;
-
-      if (!mounted) return;
+      if (!mounted || myRound != _roundToken || !_appIsActive) return;
 
       setState(() {
         numbers = List.generate(boardSize, (index) => index + 1)
@@ -357,10 +361,10 @@ class _TapTideHomePageState extends State<TapTideHomePage>
 
         setState(() => countdownValue = i);
         _playCountdownTickSound();
-        await Future.delayed(const Duration(seconds: 1));
+        if (!await _waitForCountdownTick()) return;
       }
 
-      if (!mounted || myRound != _roundToken) return;
+      if (!mounted || myRound != _roundToken || !_appIsActive) return;
 
       setState(() {
         countdownValue = null;
@@ -387,10 +391,29 @@ class _TapTideHomePageState extends State<TapTideHomePage>
 
       _startTimer(myRound);
     } finally {
-      if (mounted && (myRound == null || myRound == _roundToken)) {
+      if (mounted && myRound == _roundToken) {
         _isStartingGame = false;
       }
     }
+  }
+
+  Future<bool> _waitForCountdownTick() {
+    final wait = Completer<bool>();
+    _countdownWait = wait;
+    _countdownTimer = Timer(const Duration(seconds: 1), () {
+      _countdownWait = null;
+      _countdownTimer = null;
+      wait.complete(true);
+    });
+    return wait.future;
+  }
+
+  void _cancelCountdownWait() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    final wait = _countdownWait;
+    _countdownWait = null;
+    if (wait != null && !wait.isCompleted) wait.complete(false);
   }
 
   void _startTimer(int myRound) {
@@ -750,7 +773,24 @@ class _TapTideHomePageState extends State<TapTideHomePage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed && gameStarted && !isPaused) {
+    _appIsActive = state == AppLifecycleState.resumed;
+    if (!_appIsActive && _isStartingGame) {
+      // Invalidate both the countdown and any start waiting for audio cleanup.
+      _roundToken++;
+      _lastRestartAt = null;
+      _cancelCountdownWait();
+      setState(() {
+        _isStartingGame = false;
+        isCountingDown = false;
+        gameStarted = false;
+        isPaused = false;
+        countdownValue = null;
+        feedbackBubble = null;
+        timeLeft = roundTimeSeconds;
+        statusMessage = 'Countdown interrupted. Tap Start Game when ready.';
+      });
+      unawaited(_stopAllAudio());
+    } else if (!_appIsActive && gameStarted && !isPaused) {
       _togglePause();
     }
   }

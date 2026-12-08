@@ -15,6 +15,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpWidget(const TapTideApp());
     await tester.pump();
   }
@@ -158,6 +159,84 @@ void main() {
     expect(state(tester).isPaused, true);
     expect(state(tester).timeLeft, 20);
     await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final secondsElapsed in [0, 1, 2]) {
+    testWidgets(
+      'interrupt countdown at ${3 - secondsElapsed} and restart safely',
+      (tester) async {
+        await load(tester);
+        await tester.tap(find.text('Start Game'));
+        await tester.pump();
+        for (var i = 0; i < secondsElapsed; i++) {
+          await tester.pump(const Duration(seconds: 1));
+        }
+        await tester.pump(const Duration(milliseconds: 250));
+        expect(state(tester).countdownValue, 3 - secondsElapsed);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.inactive,
+        );
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+        tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await tester.pump(const Duration(seconds: 30));
+        expect(state(tester).gameStarted, false);
+        expect(state(tester).isCountingDown, false);
+        expect(state(tester).countdownValue, isNull);
+        expect(state(tester).timeLeft, 20);
+        expect(find.text('Play Again'), findsNothing);
+        tester.binding.handleAppLifecycleStateChanged(
+          AppLifecycleState.resumed,
+        );
+        await tester.pump(const Duration(seconds: 5));
+        expect(state(tester).gameStarted, false);
+        expect(find.text('Start Game'), findsOneWidget);
+        await start(tester);
+        expect(state(tester).gameStarted, true);
+        expect(state(tester).timeLeft, 20);
+        await tester.pump(const Duration(seconds: 1));
+        expect(state(tester).timeLeft, 19);
+        await tile(tester, 1);
+        expect(state(tester).score, 1);
+        await tester.pumpWidget(const SizedBox());
+      },
+    );
+  }
+
+  testWidgets('quick return cannot let an old countdown start the new round', (
+    tester,
+  ) async {
+    await load(tester);
+    await tester.tap(find.text('Start Game'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pump();
+    await tester.tap(find.text('Start Game'));
+    await tester.pump();
+    expect(state(tester).countdownValue, 3);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(state(tester).countdownValue, 3);
+    expect(state(tester).gameStarted, false);
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(state(tester).countdownValue, 2);
+    await tester.pump(const Duration(seconds: 1));
+    expect(state(tester).countdownValue, 1);
+    await tester.pump(const Duration(seconds: 1));
+    expect(state(tester).gameStarted, true);
+    expect(state(tester).timeLeft, 20);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('disposing during countdown cancels its pending timer', (
+    tester,
+  ) async {
+    await load(tester);
+    await tester.tap(find.text('Start Game'));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump();
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('timeout ends once and displays zero', (tester) async {
