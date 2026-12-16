@@ -40,7 +40,7 @@ dependencies:
   flame: 1.36.0
   google_fonts: ^9.0.0
   shared_preferences: ^2.5.6
-  audioplayers: ^6.7.1
+  audioplayers: ^6.8.1
 
   material_ui: ^1.13.0
 dev_dependencies:

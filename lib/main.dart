@@ -75,6 +75,7 @@ class _TapTideHomePageState extends State<TapTideHomePage>
   bool _isStartingGame = false;
   bool _isShowingGameOverSheet = false;
   bool _isProcessingTap = false;
+  bool _isConfirmingEndGame = false;
 
   int _roundToken = 0;
   DateTime? _lastRestartAt;
@@ -441,7 +442,7 @@ class _TapTideHomePageState extends State<TapTideHomePage>
     });
   }
 
-  Future<void> _endGame(String reason) async {
+  Future<void> _endGame(String reason, {bool endedByPlayer = false}) async {
     if (_isShowingGameOverSheet || gameOver) return;
 
     _isShowingGameOverSheet = true;
@@ -460,13 +461,14 @@ class _TapTideHomePageState extends State<TapTideHomePage>
       gameOver = true;
       gameStarted = false;
       isCountingDown = false;
+      isPaused = false;
       statusMessage = reason;
       countdownValue = null;
       feedbackBubble = null;
     });
 
     await _saveHighScoreIfNeeded();
-    _playGameOverFeedback();
+    if (!endedByPlayer) _playGameOverFeedback();
 
     if (!mounted) {
       _isShowingGameOverSheet = false;
@@ -500,9 +502,9 @@ class _TapTideHomePageState extends State<TapTideHomePage>
                   ),
                 ),
                 const SizedBox(height: 18),
-                const Text(
-                  'Wave Crashed!',
-                  style: TextStyle(
+                Text(
+                  endedByPlayer ? 'Round Complete' : 'Wave Crashed!',
+                  style: const TextStyle(
                     fontSize: 28,
                     fontWeight: FontWeight.w800,
                     color: Color(0xFF1B263B),
@@ -601,6 +603,11 @@ class _TapTideHomePageState extends State<TapTideHomePage>
                     ),
                   ),
                 ),
+                if (endedByPlayer)
+                  TextButton(
+                    onPressed: () => Navigator.of(context).pop(false),
+                    child: const Text('Done'),
+                  ),
               ],
             ),
           ),
@@ -824,6 +831,44 @@ class _TapTideHomePageState extends State<TapTideHomePage>
           textColor: Color(0xFF1B263B),
         ),
       );
+    }
+  }
+
+  Future<void> _confirmEndGame() async {
+    if (!gameStarted || gameOver || isCountingDown || _isConfirmingEndGame) {
+      return;
+    }
+    _isConfirmingEndGame = true;
+    final myRound = _roundToken;
+    final wasPaused = isPaused;
+    if (!isPaused) _togglePause();
+
+    try {
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('End this game?'),
+          content: const Text('Finish this round and view your score?'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('Keep Playing'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('End Game'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || myRound != _roundToken || gameOver) return;
+      if (confirmed == true) {
+        await _endGame('You ended the round.', endedByPlayer: true);
+      } else if (!wasPaused && _appIsActive && isPaused) {
+        _togglePause();
+      }
+    } finally {
+      _isConfirmingEndGame = false;
     }
   }
 
@@ -1187,6 +1232,12 @@ class _TapTideHomePageState extends State<TapTideHomePage>
                   ),
                 ),
               ),
+              if (gameStarted && !gameOver)
+                TextButton.icon(
+                  onPressed: _confirmEndGame,
+                  icon: const Icon(Icons.stop_circle_outlined),
+                  label: const Text('End Game'),
+                ),
             ],
           ),
         ),
