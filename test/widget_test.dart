@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -237,6 +237,108 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pump();
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('end game confirms, saves score, stops time, and allows replay', (
+    tester,
+  ) async {
+    await load(tester);
+    expect(find.text('End Game'), findsNothing);
+    await tester.tap(find.text('Start Game'));
+    await tester.pump();
+    expect(find.text('End Game'), findsNothing);
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await tile(tester, 1);
+    await tester.tap(find.text('End Game'));
+    await tester.pumpAndSettle();
+    expect(find.byType(AlertDialog), findsOneWidget);
+    final remaining = state(tester).timeLeft;
+    await tester.pump(const Duration(seconds: 25));
+    expect(state(tester).timeLeft, remaining);
+    expect(state(tester).gameOver, false);
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('End Game'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Round Complete'), findsOneWidget);
+    expect(find.text('Wave Crashed!'), findsNothing);
+    expect(state(tester).score, 1);
+    expect(state(tester).gameOver, true);
+    expect(state(tester).isPaused, false);
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getInt('tap_tide_high_score'), 1);
+    await tester.pump(const Duration(seconds: 25));
+    expect(state(tester).timeLeft, remaining);
+    expect(find.text('Play Again'), findsOneWidget);
+    await tester.tap(find.text('Play Again'));
+    await tester.pumpAndSettle();
+    for (var i = 0; i < 3; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    expect(state(tester).gameStarted, true);
+    expect(state(tester).score, 0);
+    expect(state(tester).timeLeft, 20);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final initiallyPaused in [false, true]) {
+    testWidgets('cancel end game preserves pause state $initiallyPaused', (
+      tester,
+    ) async {
+      await load(tester);
+      await start(tester);
+      await tile(tester, 1);
+      if (initiallyPaused) {
+        await tester.tap(find.byTooltip('Pause game'));
+        await tester.pump();
+      }
+      await tester.tap(find.text('End Game'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Keep Playing'));
+      await tester.pumpAndSettle();
+      expect(state(tester).isPaused, initiallyPaused);
+      expect(state(tester).gameStarted, true);
+      expect(state(tester).score, 1);
+      expect(state(tester).nextExpected, 2);
+      expect(find.text('Play Again'), findsNothing);
+      await tester.pump(const Duration(seconds: 1));
+      expect(state(tester).timeLeft, initiallyPaused ? 20 : 19);
+      await tester.pumpWidget(const SizedBox());
+    });
+  }
+
+  testWidgets('end a paused round clears pause and shows results', (
+    tester,
+  ) async {
+    await load(tester);
+    await start(tester);
+    await tester.tap(find.byTooltip('Pause game'));
+    await tester.pump();
+    await tester.tap(find.text('End Game'));
+    await tester.pumpAndSettle();
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('End Game'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(state(tester).isPaused, false);
+    expect(find.text('Round Complete'), findsOneWidget);
+    expect(find.text('Play Again'), findsOneWidget);
+    await tester.tap(find.text('Done'));
+    await tester.pumpAndSettle();
+    expect(find.text('Start Game'), findsOneWidget);
+    expect(find.text('End Game'), findsNothing);
+    expect(state(tester).gameStarted, false);
+    await tester.pump(const Duration(seconds: 25));
+    expect(find.text('Play Again'), findsNothing);
+    await tester.pumpWidget(const SizedBox());
   });
 
   testWidgets('timeout ends once and displays zero', (tester) async {
